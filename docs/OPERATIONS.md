@@ -46,6 +46,7 @@ See the README table for the full list. The ones that tie the system together:
 | --- | --- |
 | `EDGE_DEVICE_SHARED_SECRET` | Device key the Setup QR hands to the board. Must equal the Edge `DEVICE_SHARED_SECRET` |
 | `EDGE_ADMIN_API_KEY` | Admin key the API sends to the Edge (`X-Admin-Key`) for the live feed, face enrollment and manual commands. Must equal the Edge value |
+| `EDGE_STREAM_ORIGIN` | Optional approved HTTPS origin (scheme and host, no trailing slash) for continuous camera preview. Leave unset to keep using snapshots. |
 
 Set them in Dokploy, then redeploy. Never log or commit them.
 
