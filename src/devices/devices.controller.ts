@@ -236,6 +236,14 @@ export class DevicesController {
     await this.devicesService.getLatestFrame(id, user.sub, res);
   }
 
+  @Get(':id/stream')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  async streamFrames(@Param('id') id: string, @Req() req: Request, @Res() res: Response): Promise<void> {
+    const user = (req as Request & { user: JwtPayload }).user;
+    await this.devicesService.streamFrames(id, user.sub, res);
+  }
+
   @Get(':id/commands/status')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()

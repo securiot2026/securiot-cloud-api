@@ -8,6 +8,8 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as crypto from 'crypto';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { Response } from 'express';
 import { Device } from './device.entity';
 import { Zone } from '../zones/zone.entity';
@@ -255,6 +257,64 @@ export class DevicesService {
     // never persists or retains the response here, so Cloud cannot
     // accumulate frame history even by omission.
     await this.callDeviceEdgeApi(device, `/frames/latest/${id}`, { method: 'GET' }, res);
+  }
+
+  async streamFrames(id: string, ownerId: string, res: Response): Promise<void> {
+    const device = await this.findOneForOwner(id, ownerId);
+    const key = process.env.EDGE_ADMIN_API_KEY;
+    if (!device.edgeUrl || !key) throw new ServiceUnavailableException('Camera stream is unavailable');
+    const url = new URL(device.edgeUrl);
+    if (url.protocol !== 'https:' || url.username || url.password ||
+        url.origin !== process.env.EDGE_STREAM_ORIGIN) {
+      throw new ServiceUnavailableException('Camera streaming requires an approved HTTPS Edge origin');
+    }
+    url.pathname = `${url.pathname.replace(/\/+$/, '')}/frames/stream/${encodeURIComponent(id)}`;
+    url.search = url.hash = '';
+    const abort = new AbortController();
+    const timeout = setTimeout(() => abort.abort(), 5000);
+    const sessionLimit = setTimeout(() => abort.abort(), 5 * 60_000);
+    const disconnect = () => abort.abort();
+    res.once('close', disconnect);
+    try {
+      const upstream = await fetch(url, {
+        headers: { 'X-Admin-Key': key },
+        redirect: 'error',
+        signal: abort.signal,
+      });
+      clearTimeout(timeout);
+      const type = upstream.headers.get('content-type');
+      if (!upstream.ok || !upstream.body || !type?.startsWith('multipart/x-mixed-replace;')) {
+        throw new BadGatewayException('Camera stream is unavailable');
+      }
+      const rotation = upstream.headers.get('x-camera-rotation') ?? '0';
+      res.set({
+        'Content-Type': type,
+        'Cache-Control': 'no-store',
+        'X-Accel-Buffering': 'no',
+        'X-Camera-Rotation': /^(0|90|180|270)$/.test(rotation) ? rotation : '0',
+      });
+      res.append('Access-Control-Expose-Headers', 'X-Camera-Rotation');
+      const reader = upstream.body.getReader();
+      async function* readFrames() {
+        try {
+          while (true) {
+            const part = await reader.read();
+            if (part.done) return;
+            yield part.value;
+          }
+        } finally {
+          reader.releaseLock();
+        }
+      }
+      await pipeline(Readable.from(readFrames(), { objectMode: false }), res);
+    } catch {
+      if (!res.headersSent && !res.destroyed) throw new BadGatewayException('Camera stream is unavailable');
+    } finally {
+      clearTimeout(timeout);
+      clearTimeout(sessionLimit);
+      abort.abort();
+      res.off('close', disconnect);
+    }
   }
 
   async listRules(id: string, ownerId: string, res: Response): Promise<void> {
